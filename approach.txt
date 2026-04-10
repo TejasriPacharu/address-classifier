@@ -1,0 +1,82 @@
+Approach — Property Address Classifier
+=======================================
+
+When I first looked at this problem, my instinct was to reach for something complex, maybe a BERT model(fine-tuned) or some elaborate deep learning pipeline.
+But then I actually read the data, and it changed my thinking completely.
+
+These are Indian property addresses. Messy, inconsistent, sometimes half in English and half transliterated from Hindi or regional languages.
+
+But the vocabulary is incredibly discriminative. The moment you see "khasra" or "dag" or "patta", you almost certainly know it's a land parcel.
+"flat" and "floor" almost always mean an apartment, "stall" and "showroom" point to commercial. 
+So, the signal is right there in the words themselves.
+
+
+So do we really need a neural network for this task? Probably not !
+A classical model can do the job and it would be faster, more interpretable, and easier to reproduce. 
+
+
+Starting Simple
+---------------
+I started with just TF-IDF on words and a Logistic Regression. Got ~87% accuracy.
+It was decent but we can optimize it more.
+
+The first issue I noticed was the noisy text. Addresses had punctuation soup, inconsistent spacing like "S.No", "S No", "SNo" all meaning the same thing. 
+So I wrote a small preprocessing function that:
+1) lowercase everything
+2) strip punctuation except hyphens (because "Flat-302" is meaningful)
+3) collapse whitespace.
+
+We do not want to over-preprocess this pipeline as it can destroy the signals 
+
+
+The Character N-gram Idea
+--------------------------
+The bigger insight came from thinking about how Indian addresses are written. "Mouza" and "Mauza" are the same word spelled differently. "Fp", "Fp.", "FP" are all the same abbreviation. 
+So, the word-level tf-idf can treat these as completely different tokens and miss the connection entirely.
+
+Character n-grams solve this elegantly. Instead of looking at whole words, you look at small character sequences like "kha", "khas", "khasr", "hasra", across every word. 
+Spelling variants end up sharing most of their character sequences, so the model naturally groups them together. 
+
+I stacked a character n-gram vectorizer (capturing sequences of 2 to 6 characters) on top of the word vectorizer, and the improvement was immediate.
+
+
+The Length Feature
+------------------
+Land parcel addresses tend to be shorter like a khasra number, a village name, a district. Flat addresses tend to be longer like building name, wing, floor, survey number, city, pin code. 
+So, I added the log-scaled character length of each address as a single extra feature. 
+It's a small thing but it gave the model one more angle to work with.
+
+
+Picking the Model
+-----------------
+I tried three models: LinearSVC, Logistic Regression, and Naive Bayes.
+
+Naive Bayes fell flat (0.79 accuracy). It assumes every word is independent of every other word, which sounds reasonable until you realize that "plot no" and "flat no" are very different things 
+And also the word "no" means nothing alone, but the word before it changes everything. Naive Bayes can't see that.
+
+Logistic Regression and LinearSVC were close like both around 89-90%. LinearSVC edged it out slightly. 
+For high-dimensional sparse text features (we had ~45,000 features), SVC tends to find cleaner decision boundaries. 
+I also used class_weight='balanced' on both, because the dataset has real imbalance. If you see, "flat" makes up 34% of examples while "landparcel" is only 11%. 
+Without balancing, the model would quietly get lazy about minority classes.
+
+
+Where It Still Struggles
+-------------------------
+The honest answer is that "landparcel" is the hardest class (recall of 0.68). The confusion is almost entirely with "houseorplot", because both categories use the word "plot". 
+A residential plot and a land parcel look linguistically similar. 
+To fix this properly, you'd probably need either more data or some domain-specific rules around what distinguishes the two (survey numbers, khasra numbers, presence of a building name, etc.).
+
+The model gets the easy cases very right (flat: F1=0.95, commercial: F1=0.92) and does reasonably well on the harder ones. For a first pass without any domain expert input, 89.5% accuracy and 0.876 Macro F1 felt like a solid result.
+
+
+What I Would Do With More Time
+--------------------------------
+If this were a production problem rather than an assignment, I'd look at a few things. 
+First, I'd do a proper error analysis. I would go through the misclassified examples by hand and look for patterns. 
+Second, I'd try adding explicit keyword features for the most discriminative terms (khasra, dag, patta for land; flat, floor, wing for apartments) as binary flags alongside the TF-IDF. 
+Third, I'd explore whether combining the top two models as an ensemble pushes the score further.
+
+I'd also think about data quality.
+Some of the "others" examples looked like they could reasonably belong to other categories, which suggests the labelling itself might have some noise.
+
+But the core philosophy would stay the same: understand your data first, use the simplest model that works, and only add complexity when you have a clear reason to.
